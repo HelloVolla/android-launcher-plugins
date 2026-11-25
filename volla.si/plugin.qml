@@ -75,7 +75,7 @@ QtObject{
         }
 
         sourceItems["ask"] = assistant.available && !contactPrefix && text.length > 2
-                ? [llm.askItem()] : []
+                && isAccessEnabled(llm.key) ? [llm.askItem()] : []
         listModel.insertItems(sourceItems["ask"])
         listModel.insertItems(sourceItems["laya"] || [])
         listModel.insertItems(sourceItems["assistant"] || [])
@@ -193,7 +193,44 @@ QtObject{
         return null
     }
 
-    
+
+    function isAccessEnabled(key) {
+        return !!config && !!config.available_plugins && config.available_plugins.indexOf(key) >= 0
+    }
+
+    function setAccessEnabled(key, enabled) {
+        if (!config || !config.plugin_descriptions || config.plugin_descriptions[key] === undefined)
+            return false
+        var updated = JSON.parse(JSON.stringify(config))
+        var current = updated.available_plugins || []
+        updated.available_plugins = Object.keys(updated.plugin_descriptions).filter(function (k) {
+            return k === key ? enabled : current.indexOf(k) >= 0
+        })
+        if (!assistant.writeConfig(JSON.stringify(updated, null, 4))) {
+            console.warn("SI | Could not write the access change for " + key)
+            return false
+        }
+        config = updated
+        console.log("SI | Access " + key + (enabled ? " enabled" : " disabled")
+                    + ", available: " + updated.available_plugins)
+        reset()
+        return true
+    }
+
+    function getAccessibilities() {
+        if (!config || !config.plugin_descriptions)
+            return []
+        var names = {"alarm": qsTr("Alarm & timer"), "call": qsTr("Calls"), "LLM": qsTr("General questions")}
+        return Object.keys(config.plugin_descriptions).map(function (key) {
+            return {
+                "id": key,
+                "name": names[key] || key,
+                "description": config.plugin_descriptions[key],
+                "enabled": isAccessEnabled(key)
+            }
+        })
+    }
+
     function getAvailablePlugins() {
         if (!config || !config.available_plugins || !config.plugin_descriptions)
             return []
