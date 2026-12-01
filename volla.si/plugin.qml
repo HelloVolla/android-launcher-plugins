@@ -644,15 +644,16 @@ QtObject{
             })
             var history = "Calls USER MADE (outgoing):\n" + (made.length ? made.join("\n") : "None.")
                     + "\n\nCalls USER RECEIVED (incoming or missed):\n"
-                    + (received.length ? received.join("\n") : "None. Nobody called user.")
+                    + (received.length ? received.join("\n") : "None.")
             history.split("\n").forEach(function (l) { console.log("SI | " + l) })
             console.log("SI | Question: " + question)
 
             var today = Qt.formatDateTime(new Date(), "dddd yyyy-MM-dd 'at' hh:mm")
             si.llm.askAssistant("Today is " + today + ".\n\n" + history
                         + "\n\nQuestion: " + question
-                        + "\n\nAnswer the question in one or two short sentences, in the language of the question, "
+                        + "\n\nAnswer the question in the language of the question, "
                         + "Use only the calls above.")
+            
         }
 
         function requestCallHistory(duration) {
