@@ -222,6 +222,9 @@ QtObject{
         console.log("SI | Access " + key + (enabled ? " enabled" : " disabled")
                     + ", available: " + updated.available_plugins)
         reset()
+        // The system prompt depends on the available plugins: free the model so the
+        // next activate() reloads it with the new prompt (and its own kv-cache).
+        assistant.release()
         return true
     }
 
