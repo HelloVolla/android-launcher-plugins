@@ -103,7 +103,11 @@ QtObject{
         return false
     }
 
-
+    function deactivate() {
+        console.log("SI | Deactivating")
+        reset()
+        assistant.release()
+    }
     property Connections assistantConnections: Connections {
         target: assistant
 
