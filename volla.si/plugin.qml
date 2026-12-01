@@ -137,6 +137,7 @@ QtObject{
 
             if (decision.key === si.dialer.key)
                 decision.callees = si.dialer.contactsMentionedIn(decision.prompt).slice(0, 3)
+
             si.assistantDecision = decision
             si.setSourceItems("laya", si.router.layaItems(decision))
             if (decision.key === si.clock.key){
@@ -157,6 +158,9 @@ QtObject{
         onDispatched: {
             if (type === "volla.launcher.gotSiAlarmsResponse")
                 si.clock.alarmsReceived(message.alarms)
+            else if (type === "volla.launcher.callLogResponse")
+                si.callHistory.callHistoryReceived(message.calls)
+                
         }
     }
 
@@ -302,6 +306,8 @@ QtObject{
                 add(mainView.actionName.ShowDialer, mainView.actionType.ShowDialer)
             else if (decision.key === si.llm.key)
                 items.push(si.llm.askItem("laya"))
+            else if (decision.key === si.callHistory.key)
+                items.push(si.callHistory.askItem("laya"))
             return items
         }
 
@@ -574,6 +580,83 @@ QtObject{
         }
     }
 
+    property QtObject callHistory: QtObject {
+        readonly property string key: "call_history"
+        property bool pending: false
+
+
+        function execute(functionName, input, object) {
+            if (functionName === "ask") {
+                si.llm.setAssistantItems([si.llm.assistantItem(qsTr("Fetching call history..."))])
+                requestCallHistory(24 * 60 * 60) 
+                return true
+            }
+            return false
+        }
+
+        function askItem() {
+            return {
+                "text": mainView.actionName.AskAssistant,
+                "action": mainView.actionType.AskAssistant,
+                "actionObj": {"pluginId": si.metadata.id, "functionId": key + ".ask"},
+                "category": listModel.category.Function,
+                "source": "laya",
+                "isFirstSuggestion": false
+            }
+        }
+
+        function callHistoryReceived(calls){
+            if (!pending)
+                return
+            pending = false
+
+            var question = si.lastInput.trim()
+            if (question === ""){
+                si.llm.clearAssistant()
+                return
+            }
+            answerWithCallHistory(calls, question)
+
+        }
+
+        function answerWithCallHistory(calls, question) {
+            if (!assistant.available)
+                return
+            calls = (calls || []).slice(0,20)
+            if(calls.length === 0){
+                si.llm.setAssistantItems([si.llm.assistantItem(qsTr("No calls found in that period."))])
+                return 
+            }
+
+            var made = []
+            var received = []
+            calls.forEach(function (c) {
+                var who = c.name ? c.name + " (" + c.number + ")" : c.number
+                var when = Qt.formatDateTime(new Date(Number(c.date)), "dddd yyyy-MM-dd 'at' hh:mm")
+                if (c.isSent)
+                    made.push("- User called " + who + " on " + when + ".")
+                else
+                    received.push("- " + who + " called user on " + when + " (answered or missed).")
+            })
+            var history = "Calls USER MADE (outgoing):\n" + (made.length ? made.join("\n") : "None.")
+                    + "\n\nCalls USER RECEIVED (incoming or missed):\n"
+                    + (received.length ? received.join("\n") : "None. Nobody called user.")
+            history.split("\n").forEach(function (l) { console.log("SI | " + l) })
+            console.log("SI | Question: " + question)
+
+            var today = Qt.formatDateTime(new Date(), "dddd yyyy-MM-dd 'at' hh:mm")
+            si.llm.askAssistant("Today is " + today + ".\n\n" + history
+                        + "\n\nQuestion: " + question
+                        + "\n\nAnswer the question in one or two short sentences, in the language of the question, "
+                        + "Use only the calls above.")
+        }
+
+        function requestCallHistory(duration) {
+            pending = true
+            AN.SystemDispatcher.dispatch("volla.launcher.callLogAction", {"age": duration})     
+        }
+    }
+
     // Downloads the models through the launcher's modelHandler
     // (libmodel_handler). Asks for consent first and warns on mobile data.
     property QtObject downloader: QtObject {
@@ -692,5 +775,5 @@ QtObject{
         }
     }
 
-    property var modules: [clock, dialer, llm, downloader]
+    property var modules: [clock, dialer, llm, callHistory,downloader]
 }
