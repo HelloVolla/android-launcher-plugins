@@ -47,6 +47,7 @@ QtObject{
         sourceItems["laya"] = []
         sourceItems["ask"] = []
         sourceItems["download"] = []
+        router.pendingRoutes = {}
         llm.clearAssistant()
     }
 
@@ -122,7 +123,15 @@ QtObject{
             si.assistantThinking = false
             if (si.assistantPrompt === "")
                 return
-            si.llm.setAssistantItems(text.trim() !== "" ? [si.llm.assistantItem(text.trim())] : [])
+
+            var reply = si.router.extractRoutes(text)
+            if (reply.routes.length > 0 && si.llm.routesAllowed) {
+                si.router.route(reply.routes, reply.text)
+                return
+            }
+            if (reply.routes.length > 0)
+                console.warn("SI | Route ignored, routing is off for this answer: " + reply.routes)
+            si.llm.setAssistantItems(reply.text !== "" ? [si.llm.assistantItem(reply.text)] : [])
         }
 
         onDecision: {
@@ -138,6 +147,9 @@ QtObject{
                 si.clock.actionChosen(decision)
                 return
             }
+
+            if (si.router.routedDecision(decision))
+                return
 
             if (decision.key === si.dialer.key)
                 decision.callees = si.dialer.contactsMentionedIn(decision.prompt).slice(0, 3)
@@ -327,6 +339,58 @@ QtObject{
         function chooseAction(input, availableActions, actionDescription, rule, numActions){
             if(numActions > 0)
                 assistant.decide(input, availableActions, actionDescription, rule, numActions)
+        }
+
+
+        property var pendingRoutes: ({})
+        property real minRouteConfidence: 0.5
+
+        function extractRoutes(text) {
+            var routes = []
+            var rest = String(text).replace(/<route>([\s\S]*?)(?:<\/route>|$)/g, function (all, request) {
+                request = request.trim()
+                if (request !== "" && routes.indexOf(request) < 0)
+                    routes.push(request)
+                return ""
+            })
+            return {"routes": routes, "text": rest.trim()}
+        }
+
+
+        function route(requests, text) {
+            if (requests.length > 1)
+                console.warn("SI | Only the first route is handled, ignored: " + requests.slice(1))
+            var request = requests[0]
+            var options = si.getAvailablePlugins().filter(function (k) { return k !== si.llm.key })
+            console.log("SI | LLM routed: " + request)
+            if (options.length === 0) {
+                si.llm.setAssistantItems([si.llm.assistantItem(qsTr("I can't do that yet."))])
+                return
+            }
+            si.llm.setAssistantItems([si.llm.assistantItem(text !== "" ? text : qsTr("Working on it..."))])
+            pendingRoutes[request] = true
+            assistant.decide(request, options,
+                             options.map(function (k) { return si.config.plugin_descriptions[k] }),
+                             si.getRule(), options.length)
+        }
+
+        function routedDecision(decision) {
+            if (!pendingRoutes[decision.prompt])
+                return false
+            delete pendingRoutes[decision.prompt]
+
+            if (decision.confidence < minRouteConfidence) {
+                console.log("SI | Route rejected: " + decision.key
+                            + " (confidence " + decision.confidence + ")")
+                si.llm.setAssistantItems([si.llm.assistantItem(qsTr("I can't do that yet."))])
+                return true
+            }
+            if (decision.key === si.callHistory.key) {
+                si.callHistory.execute("ask")
+                return true
+            }
+            si.llm.setAssistantItems([si.llm.assistantItem(qsTr("Tap the suggestion to confirm."))])
+            return false
         }
     }
 
@@ -546,8 +610,11 @@ QtObject{
             assistant.init()
         }
 
-        function askAssistant(prompt) {
+        property bool routesAllowed: true
+
+        function askAssistant(prompt, allowRoutes) {
             console.log("SI | Ask assistant: " + prompt)
+            routesAllowed = allowRoutes !== false
             si.assistantPrompt = prompt.trim()
             si.assistantThinking = true
             setAssistantItems([assistantItem(assistant.ready ? qsTr("Thinking...")
@@ -652,10 +719,11 @@ QtObject{
             console.log("SI | Question: " + question)
 
             var today = Qt.formatDateTime(new Date(), "dddd yyyy-MM-dd 'at' hh:mm")
-            si.llm.askAssistant("Today is " + today + ".\n\n" + history
-                        + "\n\nQuestion: " + question
-                        + "\n\nAnswer the question in the language of the question, "
-                        + "Use only the calls above.")
+            si.llm.askAssistant("<route_result>\nToday is " + today + ".\n\n" + history
+                        + "\n</route_result>\n\nQuestion: " + question
+                        + "\n\nAnswer the question in plain words, in the language of the question, "
+                        + "using only the calls above. This is a question, not an action: "
+                        + "do not write <route>.", false)
             
         }
 
