@@ -118,6 +118,20 @@ QtObject{
                 si.llm.setAssistantItems([si.llm.assistantItem(qsTr("Thinking..."))])
         }
 
+        onPartialResponse: {
+            if (!si.assistantThinking || si.assistantPrompt === "")
+                return
+
+            var visible = text
+            var routeStart = visible.indexOf("<route")
+            if (routeStart >= 0)
+                visible = visible.substring(0, routeStart)
+            visible = visible.replace(/<[a-z_]*$/, "").trim()
+
+            if (visible !== "")
+                si.llm.setAssistantItems([si.llm.assistantItem(visible)])
+        }
+
         onResponse: {
             console.log("SI | Assistant replied: " + text)
             si.assistantThinking = false
