@@ -155,6 +155,8 @@ QtObject{
             if (si.clock.getAvailableActions().indexOf(decision.key) >= 0) {
                 if(decision.key === "set_alarm" || decision.key === "set_timer"){
                     decision.time = si.clock.lookForTime(decision.prompt)
+                    if (decision.key === "set_alarm")
+                        decision.day = si.clock.lookForDay(decision.prompt)
                 }
                 si.clock.actionChosen(decision)
                 return
@@ -308,13 +310,32 @@ QtObject{
                 var m = parseInt(decision.time.minutes, 10)
                 if (isNaN(h)) h = 0
                 if (isNaN(m)) m = 0
-                var label = (h < 10 ? "0" : "") + h + ":" + (m < 10 ? "0" : "") + m
-                if (decision.clockAction === "set_alarm")
-                    add(mainView.actionName.SetAlarm + " " + label,
-                        mainView.actionType.SetAlarm, {"hour": h, "minutes": m}, listModel.category.LiveContent)
-                else
+                var label = si.clock.formatTime(h, m)
+                if (decision.clockAction === "set_timer") {
                     add(mainView.actionName.SetTimer + " " + label,
                         mainView.actionType.SetTimer, {"hour": h, "minutes": m}, listModel.category.LiveContent)
+                } else {
+                    var day = decision.day
+                    var obj = {"hour": h, "minutes": m}
+                    var trigger = si.clock.alarmTrigger(h, m, day ? day.offset : -1)
+                    var addAlarm = true
+                    if (day) {
+                        obj.day = day.offset
+                        if (!day.weekday && day.offset === 0 && trigger.getDate() !== new Date().getDate()) {
+                            console.warn("SI | Alarm time today has already passed: " + label)
+                            addAlarm = false
+                        }
+                    }
+                    if (trigger - new Date() > si.clock.oneOffLimit)
+                        label = qsTr("every") + " " + Qt.locale().dayName(trigger.getDay(), Locale.ShortFormat) + " " + label
+                    else if (day && trigger.getDate() !== new Date().getDate())
+                        label = qsTr("tomorrow") + " " + label
+                    else if (day)
+                        label = qsTr("today") + " " + label
+                    if (addAlarm)
+                        add(mainView.actionName.SetAlarm + " " + label,
+                            mainView.actionType.SetAlarm, obj, listModel.category.LiveContent)
+                }
             }
             if (decision.clockAction === "dismiss_alarm" && si.clock.siAlarms !== undefined) {
                 // One option per time; dismissing it dismisses every SI alarm at that time.
@@ -325,7 +346,10 @@ QtObject{
                     if (shown[time])
                         continue
                     shown[time] = true
-                    add(mainView.actionName.DismissAlarm + " " + time,
+                    var dismissLabel = alarm.repeating
+                            ? qsTr("every") + " " + Qt.locale().dayName(alarm.weekday - 1, Locale.ShortFormat) + " " + time
+                            : time
+                    add(mainView.actionName.DismissAlarm + " " + dismissLabel,
                         mainView.actionType.DismissAlarm,
                         {"hour": alarm.hour, "minutes": alarm.minutes}, listModel.category.Autocompletion)
                 }
@@ -454,6 +478,7 @@ QtObject{
             current.clockAction = decision.key
             current.clockActionConfidence = decision.confidence
             current.time = decision.time
+            current.day = decision.day
             si.assistantDecision = current
             if (decision.key === "dismiss_alarm") {
                 si.clock.siAlarms = undefined
@@ -470,8 +495,6 @@ QtObject{
             var current = si.assistantDecision
             if (current === undefined || current.clockAction !== "dismiss_alarm")
                 return
-            if (si.clock.siAlarms.length === 0)
-                mainView.showToast(qsTr("There are no alarms set by SI"))
             si.setSourceItems("laya", si.router.layaItems(current))
         }
 
@@ -510,21 +533,34 @@ QtObject{
             return plain ? clockTime(plain[1], plain[2] || "0", plain[3]) : null
         }
 
-        // Returns days from today (0 = today, 1 = tomorrow, ...) or null if no day is mentioned.
+        // Finds a day in the prompt; returns null or { offset, weekday }:
+        //   offset  days from today (0 = today, 1 = tomorrow, ...)
+        //   weekday true when a weekday name was used ("friday"), false for "today"/"tomorrow"
         function lookForDay(prompt) {
             var text = prompt.toLowerCase()
 
-            if (/\bday after tomorrow\b/.test(text)) return 2
-            if (/\b(tomorrow|tmrw)\b/.test(text)) return 1
-            if (/\b(today|tonight)\b/.test(text)) return 0
+            if (/\bday after tomorrow\b/.test(text)) return { offset: 2, weekday: false }
+            if (/\b(tomorrow|tmrw)\b/.test(text)) return { offset: 1, weekday: false }
+            if (/\b(today|tonight)\b/.test(text)) return { offset: 0, weekday: false }
 
-            var names = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
-            var m = text.match(/\b(sun|mon|tue|wed|thu|fri|sat)[a-z]*\b/)
+            // Full or common short names only.
+            var m = text.match(/\b(sun|mon|tue|wed|thu|fri|sat)(?:day|nesday|sday|rsday|urday|s|r|rs)?s?\b/)
             if (!m) return null
-            var target = names.indexOf(m[1])
-            var diff = (target - new Date().getDay() + 7) % 7
-            return diff
+            var names = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+            return { offset: (names.indexOf(m[1]) - new Date().getDay() + 7) % 7, weekday: true }
         }
+
+        function alarmTrigger(hour, minutes, offset) {
+            var t = new Date()
+            t.setHours(hour, minutes, 0, 0)
+            if (offset > 0)
+                t.setDate(t.getDate() + offset)
+            if (t <= new Date())
+                t.setDate(t.getDate() + (offset >= 0 ? 7 : 1))
+            return t
+        }
+
+        readonly property int oneOffLimit: 24 * 3600 * 1000
 
         // hour/minutes as strings, suffix "am"/"pm" in any spelling or empty.
         function clockTime(hourText, minutesText, suffix) {
