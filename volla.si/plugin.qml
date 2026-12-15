@@ -510,6 +510,22 @@ QtObject{
             return plain ? clockTime(plain[1], plain[2] || "0", plain[3]) : null
         }
 
+        // Returns days from today (0 = today, 1 = tomorrow, ...) or null if no day is mentioned.
+        function lookForDay(prompt) {
+            var text = prompt.toLowerCase()
+
+            if (/\bday after tomorrow\b/.test(text)) return 2
+            if (/\b(tomorrow|tmrw)\b/.test(text)) return 1
+            if (/\b(today|tonight)\b/.test(text)) return 0
+
+            var names = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
+            var m = text.match(/\b(sun|mon|tue|wed|thu|fri|sat)[a-z]*\b/)
+            if (!m) return null
+            var target = names.indexOf(m[1])
+            var diff = (target - new Date().getDay() + 7) % 7
+            return diff
+        }
+
         // hour/minutes as strings, suffix "am"/"pm" in any spelling or empty.
         function clockTime(hourText, minutesText, suffix) {
             var hour = parseInt(hourText, 10)
