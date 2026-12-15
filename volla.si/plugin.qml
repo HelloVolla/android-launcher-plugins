@@ -14,7 +14,7 @@ QtObject{
         'id': 'volla_supportive_intelligence',
         'name': 'Supportive Intelligence',
         'description': "On-device assistant for handling user queries and providing intelligent responses.",
-        'version': '0.1.0',
+        'version': 0.2,
         'minLauncherVersion': 3,
         'maxLauncherVersion': 100,
         'resources': [ ]
@@ -75,9 +75,7 @@ QtObject{
             return
         }
 
-        sourceItems["ask"] = assistant.available && !contactPrefix && text.length > 2
-                && isAccessEnabled(llm.key) ? [llm.askItem()] : []
-        listModel.insertItems(sourceItems["ask"])
+        listModel.insertItems(sourceItems["ask"] || [])
         listModel.insertItems(sourceItems["laya"] || [])
         listModel.insertItems(sourceItems["assistant"] || [])
 
@@ -293,8 +291,8 @@ QtObject{
         
         function layaItems(decision) {
             var items = []
-            var add = function (text, action, actionObj) {
-                var item = {"text": text, "action": action, "category": listModel.category.Function,
+            var add = function (text, action, actionObj, cat) {
+                var item = {"text": text, "action": action, "category": cat,
                             "source": "laya", "isFirstSuggestion": false}
                 if (actionObj !== undefined)
                     item.actionObj = actionObj
@@ -303,7 +301,7 @@ QtObject{
             if (decision.callees !== undefined) {
                 for (var i = 0; i < decision.callees.length; i++)
                     add(mainView.actionName.CallContact + " " + decision.callees[i]["name"],
-                        mainView.actionType.CallContact, decision.callees[i])
+                        mainView.actionType.CallContact, decision.callees[i], listModel.category.LiveContent)
             }
             if (decision.time && (decision.clockAction === "set_alarm" || decision.clockAction === "set_timer")) {
                 var h = parseInt(decision.time.hour, 10)
@@ -313,10 +311,10 @@ QtObject{
                 var label = (h < 10 ? "0" : "") + h + ":" + (m < 10 ? "0" : "") + m
                 if (decision.clockAction === "set_alarm")
                     add(mainView.actionName.SetAlarm + " " + label,
-                        mainView.actionType.SetAlarm, {"hour": h, "minutes": m})
+                        mainView.actionType.SetAlarm, {"hour": h, "minutes": m}, listModel.category.LiveContent)
                 else
                     add(mainView.actionName.SetTimer + " " + label,
-                        mainView.actionType.SetTimer, {"hour": h, "minutes": m})
+                        mainView.actionType.SetTimer, {"hour": h, "minutes": m}, listModel.category.LiveContent)
             }
             if (decision.clockAction === "dismiss_alarm" && si.clock.siAlarms !== undefined) {
                 // One option per time; dismissing it dismisses every SI alarm at that time.
@@ -329,14 +327,14 @@ QtObject{
                     shown[time] = true
                     add(mainView.actionName.DismissAlarm + " " + time,
                         mainView.actionType.DismissAlarm,
-                        {"hour": alarm.hour, "minutes": alarm.minutes})
+                        {"hour": alarm.hour, "minutes": alarm.minutes}, listModel.category.Autocompletion)
                 }
             }
             if (decision.key === si.clock.key)
                 add(mainView.actionName.OpenClock, mainView.actionType.OpenClock,
-                    decision.clockAction !== undefined ? {"clockAction": decision.clockAction} : undefined)
+                    decision.clockAction !== undefined ? {"clockAction": decision.clockAction} : undefined, listModel.category.Autocompletion)
             else if (decision.key === si.dialer.key)
-                add(mainView.actionName.ShowDialer, mainView.actionType.ShowDialer)
+                add(mainView.actionName.ShowDialer, mainView.actionType.ShowDialer, undefined, listModel.category.Autocompletion)
             else if (decision.key === si.llm.key)
                 items.push(si.llm.askItem("laya"))
             else if (decision.key === si.callHistory.key)
