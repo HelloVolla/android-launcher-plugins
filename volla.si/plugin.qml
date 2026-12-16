@@ -1,12 +1,6 @@
 import QtQuick 2.12
 import AndroidNative 1.0 as AN
 
-// Volla supportive intelligence: everything about the on-device assistant
-// (laya decisions and LLM answers) lives here. Springboard only calls:
-//   activate()             - the Springboard page became visible
-//   reset()                - the text input was cleared
-//   inputProcessed(input)  - the worker rebuilt the list for a new input
-// plus the generic plugin functions processInput() and executeInput().
 QtObject{
     id: si
 
@@ -28,9 +22,75 @@ QtObject{
     property string decidedText: ""
     property string lastInput: ""
 
-    function init() {
-        if (!downloader.modelsReady())
-            downloader.offerOnce()
+    readonly property var category: ({
+        "Function": "function",
+        "LiveContent": "liveContent",
+        "Autocompletion": "autocompletion"
+    })
+
+    readonly property var actionName: ({
+        "ask": qsTr("Ask Volla Assistant"),
+        "openClock": qsTr("Open clock"),
+        "setAlarm": qsTr("Set alarm for"),
+        "setTimer": qsTr("Set timer for"),
+        "dismissAlarm": qsTr("Dismiss alarm"),
+        "showDialer": qsTr("Open dialer"),
+        "call": qsTr("Call")
+    })
+
+    readonly property string clockApp: "org.fossify.clock"
+
+
+    property var actions: ({})
+    property int actionCount: 0
+
+    property bool active: false
+    property bool restoringInput: false
+
+    Component.onCompleted: {
+        Qt.callLater(function () {
+            if (!si.installed())
+                return
+            if ("supportiveIntelligence" in mainView)
+                mainView.supportiveIntelligence = si
+            if (!si.downloader.modelsReady())
+                si.downloader.offerOnce()
+            si.pageChanged()
+        })
+    }
+
+    function installed() {
+        return springBoard.plugins.some(function (p) { return p === si })
+    }
+
+    function onSpringboard() {
+        return mainView.currentIndex === mainView.swipeIndex.Springboard
+    }
+
+    function pageChanged() {
+        var shouldRun = installed() && onSpringboard()
+        if (!installed() && "supportiveIntelligence" in mainView && mainView.supportiveIntelligence === si)
+            mainView.supportiveIntelligence = undefined
+        if (shouldRun && !active) {
+            active = true
+            activate()
+        } else if (!shouldRun && active) {
+            active = false
+            deactivate()
+        }
+    }
+
+    property Connections pageConnections: Connections {
+        target: mainView
+        onCurrentIndexChanged: si.pageChanged()
+    }
+
+    property Connections inputConnections: Connections {
+        target: springBoard
+        onTextInputChanged: {
+            if (springBoard.textInput.length === 0 && !si.restoringInput)
+                si.reset()
+        }
     }
 
     function activate() {
@@ -48,7 +108,14 @@ QtObject{
         sourceItems["ask"] = []
         sourceItems["download"] = []
         router.pendingRoutes = {}
+        actions = ({})
         llm.clearAssistant()
+    }
+
+    function processInput(input, callback) {
+        callback(true, [], metadata.id)
+        if (installed())
+            inputProcessed(input)
     }
 
     function inputProcessed(input) {
@@ -71,13 +138,13 @@ QtObject{
         if (!downloader.modelsReady()) {
             sourceItems["download"] = assistant.available && !contactPrefix && text.length > 0
                     ? [downloader.item()] : []
-            listModel.insertItems(sourceItems["download"])
+            rows.insertItems(sourceItems["download"])
             return
         }
 
-        listModel.insertItems(sourceItems["ask"] || [])
-        listModel.insertItems(sourceItems["laya"] || [])
-        listModel.insertItems(sourceItems["assistant"] || [])
+        rows.insertItems(sourceItems["ask"] || [])
+        rows.insertItems(sourceItems["laya"] || [])
+        rows.insertItems(sourceItems["assistant"] || [])
 
         if (text.length > 0 && !contactPrefix && text !== decidedText) {
             decidedText = text
@@ -89,23 +156,134 @@ QtObject{
         }
     }
 
-    function processInput(input, callback){
-
-        callback(true, [], metadata.id)
+    function executeInput(input, functionId, object) {
+        var parts = String(functionId).split('.')
+        var keep = false
+        if (parts[0] === "action") {
+            runAction(actions[parts[1]])
+        } else {
+            var module = modules.filter(function (m) { return m.key === parts[0] })[0]
+            if (module && typeof module.execute === "function")
+                keep = module.execute(parts[1], input, object) === true
+        }
+        if (keep)
+            restoreInput(input)
+        return keep
     }
 
-    function executeInput(input, functionId, object){
-        var parts = String(functionId).split('.')
-        var module = modules.filter(function (m) {return m.key === parts[0]})[0]
-        if (module && typeof module.execute === "function")
-            return module.execute(parts[1], input, object)
-        return false
+    function restoreInput(input) {
+        restoringInput = true
+        Qt.callLater(function () {
+            si.restoringInput = false
+            if (springBoard.textInputArea.text !== input) {
+                springBoard.textInputArea.text = input
+                springBoard.textInputArea.cursorPosition = input.length
+            }
+        })
+    }
+
+    function actionItem(text, name, parameters, cat) {
+        var id = String(++actionCount)
+        actions[id] = {"name": name, "parameters": parameters}
+        return {
+            "text": text,
+            "action": mainView.actionType.ExecutePlugin,
+            "actionObj": {"pluginId": metadata.id, "functionId": "action." + id},
+            "category": cat,
+            "source": "laya"
+        }
+    }
+
+    function runAction(a) {
+        if (a === undefined) {
+            console.warn("SI | Unknown action")
+            return
+        }
+        var p = a.parameters
+        console.log("SI | Action " + a.name + (p !== undefined ? " " + JSON.stringify(p) : ""))
+        switch (a.name) {
+        case "setAlarm":
+            AN.SystemDispatcher.dispatch("volla.launcher.setAlarmAction", p)
+            break
+        case "setTimer":
+            AN.SystemDispatcher.dispatch("volla.launcher.setTimerAction", p)
+            break
+        case "dismissAlarm":
+            AN.SystemDispatcher.dispatch("volla.launcher.dismissAlarmAction", p)
+            break
+        case "openClock":
+            AN.SystemDispatcher.dispatch("volla.launcher.runAppAction", {"appId": clockApp})
+            break
+        case "showDialer":
+            AN.SystemDispatcher.dispatch("volla.launcher.dialerAction", {"app": mainView.phoneApp, "action": "dial"})
+            break
+        case "call":
+            dialer.call(p)
+            break
+        }
     }
 
     function deactivate() {
         console.log("SI | Deactivating")
         reset()
         assistant.release()
+    }
+
+    property QtObject rows: QtObject {
+        function insertItems(items) {
+            var selected = springBoard.selectedObj
+            if (selected !== undefined && selected.pluginId !== si.metadata.id)
+                items = items.filter(function (item) { return item.category === si.category.Autocompletion })
+            var byCategory = function (cat) {
+                return items.filter(function (item) { return item.category === cat })
+            }
+            var functions = byCategory(si.category.Function)
+            var liveContent = byCategory(si.category.LiveContent)
+            var autocompletions = byCategory(si.category.Autocompletion)
+
+            items.forEach(function (item) {
+                var i = indexOfItem(item)
+                if (i >= 0)
+                    removeAt(i, item.category)
+            })
+
+            listModel.indexOfFirstSuggestion += functions.length + liveContent.length
+            listModel.indexOfFirstFunction += liveContent.length
+            for (var i = 0; i < liveContent.length; i++)
+                listModel.insert(i, row(liveContent[i]))
+            for (i = 0; i < functions.length; i++)
+                listModel.insert(liveContent.length + i, row(functions[i]))
+            for (i = 0; i < autocompletions.length; i++)
+                listModel.append(row(autocompletions[i]))
+        }
+
+        function removeItems(items) {
+            items.forEach(function (item) {
+                var i = indexOfItem(item)
+                if (i >= 0)
+                    removeAt(i, item.category)
+            })
+        }
+
+        function row(item) {
+            return {"text": item.text, "action": item.action, "actionObj": item.actionObj}
+        }
+
+        function indexOfItem(item) {
+            for (var i = 0; i < listModel.count; i++) {
+                if (listModel.get(i).text === item.text && listModel.get(i).action === item.action)
+                    return i
+            }
+            return -1
+        }
+
+        function removeAt(i, cat) {
+            if (cat !== si.category.Autocompletion && i < listModel.indexOfFirstSuggestion)
+                listModel.indexOfFirstSuggestion--
+            if (cat === si.category.LiveContent && i < listModel.indexOfFirstFunction)
+                listModel.indexOfFirstFunction--
+            listModel.remove(i)
+        }
     }
     property Connections assistantConnections: Connections {
         target: assistant
@@ -203,9 +381,10 @@ QtObject{
     }
 
     function setSourceItems(source, items) {
-        listModel.removeItems(sourceItems[source] || [])
+        si.rows.removeItems(sourceItems[source] || [])
         sourceItems[source] = items
-        listModel.insertItems(items)
+        if (installed())
+            si.rows.insertItems(items)
     }
 
     function loadSIConfig(fileUrl) {
@@ -293,17 +472,14 @@ QtObject{
         
         function layaItems(decision) {
             var items = []
-            var add = function (text, action, actionObj, cat) {
-                var item = {"text": text, "action": action, "category": cat,
-                            "source": "laya", "isFirstSuggestion": false}
-                if (actionObj !== undefined)
-                    item.actionObj = actionObj
-                items.push(item)
+            var add = function (text, name, parameters, cat) {
+                items.push(si.actionItem(text, name, parameters, cat))
             }
             if (decision.callees !== undefined) {
                 for (var i = 0; i < decision.callees.length; i++)
-                    add(mainView.actionName.CallContact + " " + decision.callees[i]["name"],
-                        mainView.actionType.CallContact, decision.callees[i], listModel.category.LiveContent)
+                    add(si.actionName.call + " " + decision.callees[i]["name"],
+                        "call", decision.callees[i], si.category.Function)
+
             }
             if (decision.time && (decision.clockAction === "set_alarm" || decision.clockAction === "set_timer")) {
                 var h = parseInt(decision.time.hour, 10)
@@ -312,8 +488,8 @@ QtObject{
                 if (isNaN(m)) m = 0
                 var label = si.clock.formatTime(h, m)
                 if (decision.clockAction === "set_timer") {
-                    add(mainView.actionName.SetTimer + " " + label,
-                        mainView.actionType.SetTimer, {"hour": h, "minutes": m}, listModel.category.LiveContent)
+                    add(si.actionName.setTimer + " " + label,
+                        "setTimer", {"hour": h, "minutes": m}, si.category.Function)
                 } else {
                     var day = decision.day
                     var obj = {"hour": h, "minutes": m}
@@ -333,8 +509,8 @@ QtObject{
                     else if (day)
                         label = qsTr("today") + " " + label
                     if (addAlarm)
-                        add(mainView.actionName.SetAlarm + " " + label,
-                            mainView.actionType.SetAlarm, obj, listModel.category.LiveContent)
+                        add(si.actionName.setAlarm + " " + label,
+                            "setAlarm", obj, si.category.Function)
                 }
             }
             if (decision.clockAction === "dismiss_alarm" && si.clock.siAlarms !== undefined) {
@@ -349,16 +525,17 @@ QtObject{
                     var dismissLabel = alarm.repeating
                             ? qsTr("every") + " " + Qt.locale().dayName(alarm.weekday - 1, Locale.ShortFormat) + " " + time
                             : time
-                    add(mainView.actionName.DismissAlarm + " " + dismissLabel,
-                        mainView.actionType.DismissAlarm,
-                        {"hour": alarm.hour, "minutes": alarm.minutes}, listModel.category.Autocompletion)
+                    add(si.actionName.dismissAlarm + " " + dismissLabel,
+                        "dismissAlarm",
+                        {"hour": alarm.hour, "minutes": alarm.minutes}, si.category.Function)
                 }
             }
+            // if (items.length > 0)
+            //     return items
             if (decision.key === si.clock.key)
-                add(mainView.actionName.OpenClock, mainView.actionType.OpenClock,
-                    decision.clockAction !== undefined ? {"clockAction": decision.clockAction} : undefined, listModel.category.Autocompletion)
+                add(si.actionName.openClock, "openClock", undefined, si.category.Function)
             else if (decision.key === si.dialer.key)
-                add(mainView.actionName.ShowDialer, mainView.actionType.ShowDialer, undefined, listModel.category.Autocompletion)
+                add(si.actionName.showDialer, "showDialer", undefined, si.category.Function)
             else if (decision.key === si.llm.key)
                 items.push(si.llm.askItem("laya"))
             else if (decision.key === si.callHistory.key)
@@ -578,6 +755,19 @@ QtObject{
 
     property QtObject dialer: QtObject{
         readonly property string key: "call"
+
+        function call(contact) {
+            var keys = ["phone.mobile", "phone.home", "phone.work", "phone.other"]
+            var number = contact === undefined ? undefined : keys.map(function (k) { return contact[k] })
+                    .filter(function (n) { return n !== undefined && n.length > 0 })[0]
+            if (number === undefined) {
+                mainView.showToast(qsTr("Sorry. I couldn't find a phone number for this contact"))
+                return
+            }
+            console.log("SI | Will call " + number)
+            util.makeCall({"number": number, "intent": "call"})
+        }
+
         function editDistance(a, b) {
             var m = a.length
             var n = b.length
@@ -676,10 +866,12 @@ QtObject{
 
         property bool routesAllowed: true
 
-        function askAssistant(prompt, allowRoutes) {
+        // question: what the user typed, when the prompt sent to the model is longer
+        // (call history). The answer is kept while the input still shows it.
+        function askAssistant(prompt, allowRoutes, question) {
             console.log("SI | Ask assistant: " + prompt)
             routesAllowed = allowRoutes !== false
-            si.assistantPrompt = prompt.trim()
+            si.assistantPrompt = (question !== undefined ? question : prompt).trim()
             si.assistantThinking = true
             setAssistantItems([assistantItem(assistant.ready ? qsTr("Thinking...")
                                                             : qsTr("Starting the assistant..."))])
@@ -688,12 +880,11 @@ QtObject{
 
         function askItem(source) {
             return {
-                "text": mainView.actionName.AskAssistant,
-                "action": mainView.actionType.AskAssistant,
+                "text": si.actionName.ask,
+                "action": mainView.actionType.ExecutePlugin,
                 "actionObj": {"pluginId": si.metadata.id, "functionId": key + ".ask"},
-                "category": listModel.category.Function,
-                "source": source !== undefined ? source : "ask",
-                "isFirstSuggestion": false
+                "category": si.category.Function,
+                "source": source !== undefined ? source : "ask"
             }
         }
 
@@ -702,9 +893,8 @@ QtObject{
                 "text": text,
                 "action": mainView.actionType.LiveContentPlugin,
                 "actionObj": {"pluginId": si.metadata.id, "link": ""},
-                "category": listModel.category.LiveContent,
-                "source": "assistant",
-                "isFirstSuggestion": false
+                "category": si.category.LiveContent,
+                "source": "assistant"
             }
         }
 
@@ -723,10 +913,16 @@ QtObject{
         property bool pending: false
 
 
+        // The user's question; the answer is shown only while it is still in the input.
+        property string question: ""
+
         function execute(functionName, input, object) {
             if (functionName === "ask") {
+                // From the Ask row the input is the question; from an LLM route it is the asked prompt.
+                question = (input !== undefined ? input : si.assistantPrompt).trim()
+                si.assistantPrompt = question
                 si.llm.setAssistantItems([si.llm.assistantItem(qsTr("Fetching call history..."))])
-                requestCallHistory(24 * 60 * 60) 
+                requestCallHistory(24 * 60 * 60)
                 return true
             }
             return false
@@ -734,12 +930,11 @@ QtObject{
 
         function askItem() {
             return {
-                "text": mainView.actionName.AskAssistant,
-                "action": mainView.actionType.AskAssistant,
+                "text": si.actionName.ask,
+                "action": mainView.actionType.ExecutePlugin,
                 "actionObj": {"pluginId": si.metadata.id, "functionId": key + ".ask"},
-                "category": listModel.category.Function,
-                "source": "laya",
-                "isFirstSuggestion": false
+                "category": si.category.Function,
+                "source": "laya"
             }
         }
 
@@ -748,9 +943,8 @@ QtObject{
                 return
             pending = false
 
-            var question = si.lastInput.trim()
-            if (question === ""){
-                si.llm.clearAssistant()
+            if (question === "" || si.assistantPrompt !== question) {
+                console.log("SI | Call history for an old question ignored: " + question)
                 return
             }
             answerWithCallHistory(calls, question)
@@ -787,7 +981,7 @@ QtObject{
                         + "\n</route_result>\n\nQuestion: " + question
                         + "\n\nAnswer the question in plain words, in the language of the question, "
                         + "using only the calls above. This is a question, not an action: "
-                        + "do not write <route>.", false)
+                        + "do not write <route>.", false, question)
             
         }
 
@@ -821,12 +1015,11 @@ QtObject{
                     : qsTr("Download assistant") + " (" + sizeText() + ")"
             return {
                 "text": text,
-                "action": mainView.actionType.AskAssistant,
+                "action": mainView.actionType.ExecutePlugin,
                 "actionObj": {"pluginId": si.metadata.id,
                               "functionId": key + (modelHandler.downloading ? ".cancel" : ".start")},
-                "category": listModel.category.Function,
-                "source": "download",
-                "isFirstSuggestion": false
+                "category": si.category.Function,
+                "source": "download"
             }
         }
 
@@ -903,7 +1096,7 @@ QtObject{
             si.config = si.loadSIConfig(assistant.configUrl)
             si.setSourceItems("download", [])
             mainView.showToast(qsTr("The assistant is ready"))
-            if (springBoard.isCurrentPage)
+            if (si.active)
                 si.llm.startAssistant()
         }
 
