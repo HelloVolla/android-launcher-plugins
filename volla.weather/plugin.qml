@@ -82,10 +82,10 @@ QtObject {
                 console.debug("Weather Plugin | Weather response: " + weatherRequest.responseText)
                 if (weatherRequest.status === 200) {
                     var weather = JSON.parse(weatherRequest.responseText)
-                    var weatherIcon = "https://openweathermap.org/img/wn/" + weather.weather.icon + "@2x.png"
-                    console.debug("Weather Plugin | " + weatherIcon, weather.main.temp, weather.weather.description)
+                    var weatherIcon = "https://openweathermap.org/img/wn/" + weather.weather[0].icon + "@2x.png"
+                    console.debug("Weather Plugin | " + weatherIcon, weather.main.temp, weather.weather[0].description)
                     var outputString = "<p><img src=\"" + weatherIcon + "\"></p><p>"
-                            + weather.main.temp + " °C, " + weather.weather.description + "</p>"
+                            + weather.main.temp + " °C, " + weather.weather[0].description + "</p>"
                     var link = "https://startpage.com/sp/search?query=weather " + location + "&segment=startpage.volla"
                     var suggestions = new Array
                     suggestions.push({'label' : outputString, 'link' : link})
