@@ -6,7 +6,7 @@ QtObject {
         'id': 'volla_weather',
         'name': 'Weather Forecast',
         'description': 'It will add feature to get Weather Forecast directly from Springboard',
-        'version': 0.3,
+        'version': 0.4,
         'minLauncherVersion': 3,
         'maxLauncherVersion': 100,
         'resources': [ ]
@@ -71,8 +71,9 @@ QtObject {
 
     function getWeather (location, lat, lon, callback) {
         console.debug("Weather Plugin | Will request weather")
-
-        var weatherUrl = "https://api.openweathermap.org/data/2.5/weather?lat=" + lat  + "&lon=" + lon + "&units=metric&appid=" + apiKey
+        var locale = Qt.locale().name
+        var weatherUrl = "https://api.openweathermap.org/data/2.5/weather?lat=" + lat  + "&lon="
+                + lon + "&lang=" + locale.split('_')[0] + "&units=metric&appid=" + apiKey
         var weatherRequest = new XMLHttpRequest()
         weatherRequest.onreadystatechange = function() {
             if (weatherRequest.readyState === XMLHttpRequest.DONE) {
