@@ -74,6 +74,7 @@ QtObject {
         var locale = Qt.locale().name
         var weatherUrl = "https://api.openweathermap.org/data/2.5/weather?lat=" + lat  + "&lon="
                 + lon + "&lang=" + locale.split('_')[0] + "&units=metric&appid=" + apiKey
+        console.debug("Weather Plugin | URL: " + weatherUrl)
         var weatherRequest = new XMLHttpRequest()
         weatherRequest.onreadystatechange = function() {
             if (weatherRequest.readyState === XMLHttpRequest.DONE) {
