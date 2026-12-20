@@ -6,7 +6,7 @@ QtObject {
         'id': 'volla_weather',
         'name': 'Weather Forecast',
         'description': 'It will add feature to get Weather Forecast directly from Springboard',
-        'version': 0.3,
+        'version': 0.4,
         'minLauncherVersion': 3,
         'maxLauncherVersion': 100,
         'resources': [ ]
@@ -71,7 +71,10 @@ QtObject {
 
     function getWeather (location, lat, lon, callback) {
         console.debug("Weather Plugin | Will request weather")
-        var weatherUrl = "https://api.openweathermap.org/data/3.0/onecall?lat=" + lat  + "&lon=" + lon + "&units=metric&appid=" + apiKey
+        var locale = Qt.locale().name
+        var weatherUrl = "https://api.openweathermap.org/data/2.5/weather?lat=" + lat  + "&lon="
+                + lon + "&lang=" + locale.split('_')[0] + "&units=metric&appid=" + apiKey
+        console.debug("Weather Plugin | URL: " + weatherUrl)
         var weatherRequest = new XMLHttpRequest()
         weatherRequest.onreadystatechange = function() {
             if (weatherRequest.readyState === XMLHttpRequest.DONE) {
@@ -79,10 +82,10 @@ QtObject {
                 console.debug("Weather Plugin | Weather response: " + weatherRequest.responseText)
                 if (weatherRequest.status === 200) {
                     var weather = JSON.parse(weatherRequest.responseText)
-                    var weatherIcon = "https://openweathermap.org/img/wn/" + weather.current.weather[0].icon + "@2x.png"
-                    console.debug("Weather Plugin | " + weatherIcon, weather.current.temp, weather.current.weather[0].description)
+                    var weatherIcon = "https://openweathermap.org/img/wn/" + weather.weather[0].icon + "@2x.png"
+                    console.debug("Weather Plugin | " + weatherIcon, weather.main.temp, weather.weather[0].description)
                     var outputString = "<p><img src=\"" + weatherIcon + "\"></p><p>"
-                            + weather.current.temp + " °C, " + weather.current.weather[0].description + "</p>"
+                            + weather.main.temp + " °C, " + weather.weather[0].description + "</p>"
                     var link = "https://startpage.com/sp/search?query=weather " + location + "&segment=startpage.volla"
                     var suggestions = new Array
                     suggestions.push({'label' : outputString, 'link' : link})

@@ -3,7 +3,7 @@
     {
       "id":"volla_weather",
       "name":"Weather Forecast",
-      "version":0.2,
+      "version":0.4,
       "description":"It will add feature to get Weather Forecast directly from Springboard", 
       "downloadUrl": "https://raw.githubusercontent.com/HelloVolla/android-launcher-plugin/master/volla.weather/plugin.qml",
       "minLauncherVersion": 2.3,
@@ -12,7 +12,7 @@
     {
      "id":"volla_wikipedia",
       "name":"Wikipedia",
-      "version":0.2,
+      "version":0.3,
       "description":"It will add feature to open Wikipedia from Springboard",
       "downloadUrl":"https://raw.githubusercontent.com/HelloVolla/android-launcher-plugin/master/volla.wikipedia/plugin.qml",
       "minLauncherVersion": 2.3,
